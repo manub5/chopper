@@ -6,6 +6,32 @@ import pytest
 from chopper.core.models import Analysis, Candidate, CandidateType, Track
 
 
+def test_mouse_boundary_limits_reuse_table_validation(qapp, loaded_track):
+    from chopper.gui.sample_state import SampleState
+
+    loop = replace(loaded_track.candidates[0], start_seconds=0.5, end_seconds=1.5)
+    state = SampleState(auto_play=False)
+    state.load_track(replace(loaded_track, candidates=(loop,), samples=loaded_track.samples[:2000]))
+    item_id = state.items[0].id
+
+    with pytest.raises(ValueError, match="within the track"):
+        state.set_boundary_offset(item_id, "start", -900)
+    assert state.drag_boundary_to(item_id, "start", -900)
+    assert state.items[0].start_offset_ms == -500
+    assert state.drag_boundary_to(item_id, "end", 900)
+    assert state.items[0].end_offset_ms == 500
+    assert state.drag_boundary_to(item_id, "end", -2000)
+    assert state.items[0].candidate.end_seconds == 0.001
+
+    assert state.drag_boundary_to(item_id, "end", -100)
+    state.set_bpm(item_id, 360, change_speed=True)
+    assert state.drag_boundary_to(item_id, "end", -2000)
+    assert state.items[0].candidate.end_seconds == 0.002
+    assert state.items[0].candidate.playback_rate == 3.0
+    state.replace_candidates((loop,))
+    assert not state.drag_boundary_to(item_id, "end", 0)
+
+
 def test_loaded_track_preserves_original_audio_and_equal_candidates(tmp_path):
     from chopper.gui.presentation import LoadedTrack
 

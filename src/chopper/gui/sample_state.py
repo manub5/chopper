@@ -98,20 +98,48 @@ class SampleState(QObject):
         self.changed.emit()
 
     def set_boundary_offset(self, item_id: int, boundary: Literal["start", "end"], offset_ms: int) -> bool:
+        return self._set_boundary_offset(item_id, boundary, offset_ms, clamp=False)
+
+    def drag_boundary_to(self, item_id: int, boundary: Literal["start", "end"], offset_ms: int) -> bool:
+        return self._set_boundary_offset(item_id, boundary, offset_ms, clamp=True)
+
+    def _set_boundary_offset(
+        self, item_id: int, boundary: Literal["start", "end"], offset_ms: int, *, clamp: bool
+    ) -> bool:
         loaded = self._loaded_track
         if loaded is None or item_id not in self._ids:
             return False
         index = next(index for index, item in enumerate(self._items) if item.id == item_id)
         item = self._items[index]
-        start = offset_ms if boundary == "start" else item.start_offset_ms
-        end = offset_ms if boundary == "end" else item.end_offset_ms
-        bounds = adjust_candidate_bounds(
-            loaded.candidates[index], start, end, loaded.sample_rate, len(loaded.samples)
-        )
-        candidate = replace(
-            item.candidate, start_seconds=bounds.start_seconds, end_seconds=bounds.end_seconds
-        )
-        updated = SampleItem(item_id, candidate, start, end)
+        original = loaded.candidates[index]
+
+        def adjusted(offset: int) -> SampleItem:
+            start = offset if boundary == "start" else item.start_offset_ms
+            end = offset if boundary == "end" else item.end_offset_ms
+            bounds = adjust_candidate_bounds(original, start, end, loaded.sample_rate, len(loaded.samples))
+            candidate = replace(
+                item.candidate, start_seconds=bounds.start_seconds, end_seconds=bounds.end_seconds
+            )
+            self._validate_sample_render(candidate)
+            return SampleItem(item_id, candidate, start, end)
+
+        try:
+            updated = adjusted(offset_ms)
+        except ValueError:
+            if not clamp or type(offset_ms) is not int:
+                raise
+            valid = item.start_offset_ms if boundary == "start" else item.end_offset_ms
+            invalid = offset_ms
+            updated = item
+            # With the opposite boundary fixed, valid offsets form one interval.
+            while abs(invalid - valid) > 1:
+                middle = (valid + invalid) // 2
+                try:
+                    updated = adjusted(middle)
+                except ValueError:
+                    invalid = middle
+                else:
+                    valid = middle
         return self._apply_sample_edit(index, updated, stop_preview=True)
 
     def sample_source_bpm(self, item_id: int) -> float | None:
@@ -137,20 +165,21 @@ class SampleState(QObject):
             raise ValueError("A source BPM is required to change speed.")
         rate = bpm / source if change_speed and source is not None else item.candidate.playback_rate
         candidate = replace(item.candidate, bpm=bpm, source_bpm=source, playback_rate=rate)
+        self._validate_sample_render(candidate)
         return self._apply_sample_edit(
             index, replace(item, candidate=candidate), stop_preview=rate != item.candidate.playback_rate
         )
+
+    def _validate_sample_render(self, candidate: Candidate) -> None:
+        loaded = self._loaded_track
+        if loaded is not None and candidate.playback_rate != 1:
+            channels = loaded.samples.shape[1] if loaded.samples.ndim == 2 else 1
+            rendered_frame_count(len(loaded.samples), loaded.sample_rate, candidate, channels=channels)
 
     def _apply_sample_edit(self, index: int, updated: SampleItem, *, stop_preview: bool) -> bool:
         item = self._items[index]
         if updated == item:
             return True
-        loaded = self._loaded_track
-        if loaded is not None and updated.candidate.playback_rate != 1:
-            channels = loaded.samples.shape[1] if loaded.samples.ndim == 2 else 1
-            rendered_frame_count(
-                len(loaded.samples), loaded.sample_rate, updated.candidate, channels=channels
-            )
         if stop_preview and item.id in (self._requested_id, self._playing_id):
             self.stop()
         self._items = (*self._items[:index], updated, *self._items[index + 1 :])

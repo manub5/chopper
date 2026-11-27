@@ -151,11 +151,16 @@ preference. Open windows do not reload preferences automatically.
    sample using its `⠿` handle. To export just one sample, right-click its row
    or rectangle and choose **Export**. Source audio is never modified.
 
-To trim or extend a sample without changing its pitch, double-click **Start
-offset (ms)** or **End offset (ms)** in the table. Negative values move that
-boundary earlier, positive values move it later, and `0` resets it. The other
-boundary stays put. Changes apply to preview and new exports only; a new chop
-or track clears them.
+To trim or extend a sample without changing its pitch, drag the left or right
+edge of its rectangle. The same **Start offset (ms)** and **End offset (ms)**
+values update in the table as you drag. Press **Esc** to cancel. On release,
+the adjusted sample becomes active and plays once if **Auto-preview** is on.
+
+For a precise adjustment, double-click either offset in the table. Negative
+values move that boundary earlier, positive values move it later, and `0`
+resets it. Either way, the other boundary stays put and the sample cannot be
+empty or extend beyond the track. Changes apply to preview and new exports
+only; a new chop or track clears them.
 
 Double-click a sample’s **BPM** cell to edit it. **BPM only** changes the
 label and the BPM used in new export names, without changing the audio or an
@@ -213,7 +218,7 @@ Esc stops preview before asking; canceling does not restart it.
 
 Use **middle-drag** or **Shift+wheel** to pan horizontally on the waveform and
 sample lanes; the wheel alone zooms. The view stays within the track and the
-vertical axis stays fixed. Samples in lanes are not editable by left-dragging.
+vertical axis stays fixed. Left-drag a sample edge to adjust that boundary.
 
 ## Keyboard shortcuts
 

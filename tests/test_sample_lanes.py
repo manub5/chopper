@@ -2,8 +2,8 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
@@ -229,3 +229,90 @@ def test_shift_wheel_on_lanes_pans_without_zooming(lane_ui, qapp):
     low, high = waveform.viewRange()[0]
     assert low > 1.0 and high - low == pytest.approx(1.0)
     assert waveform.viewRange()[1] == before_y
+
+
+def test_edge_drag_escape_and_stale_target(lane_ui, loaded_track):
+    _, _, state, lanes = lane_ui
+    original = loaded_track.candidates[0]
+    following = replace(original, start_seconds=1.04, end_seconds=1.4)
+    candidates = (original, following)
+    state.replace_candidates(candidates)
+    item, neighbour = state.items
+    state.set_boundary_offset(item.id, "end", 10)
+    state.set_auto_play(True)
+    requests = []
+    state.play_requested.connect(lambda *args: requests.append(args))
+    viewport = lanes.viewport()
+    rect = lanes.sample_rect(item.id)
+    press = QPoint(round(rect.right() - 1), round(rect.center().y()))
+    before_row = lanes.sample_rect(neighbour.id).top()
+    move = press + QPoint(45, 0)
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=press)
+    QTest.mouseMove(viewport, move)
+    moved_row = lanes.sample_rect(neighbour.id)
+    assert moved_row.top() > before_row
+    QTest.mouseMove(viewport, QPoint(move.x() + 15, round(moved_row.center().y())))
+    assert state.items[0].end_offset_ms > 10 and state.items[1] == neighbour
+    QTest.keyClick(lanes, Qt.Key.Key_Escape)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=move)
+    assert state.items[0].end_offset_ms == 10
+    assert state.active_id is None and not requests
+
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=press)
+    QTest.mouseMove(viewport, move)
+    state.replace_candidates(candidates)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=move)
+    assert all(sample.end_offset_ms == 0 for sample in state.items)
+    assert state.active_id is None and not requests
+
+
+def test_edge_hover_narrow_rectangles_and_navigation(lane_ui, loaded_track, qapp):
+    _, waveform, state, lanes = lane_ui
+    viewport = lanes.viewport()
+
+    def hover(point: QPoint) -> None:
+        # QTest does not deliver no-button mouse moves under Wayland.
+        position = QPointF(point)
+        QApplication.sendEvent(
+            viewport,
+            QMouseEvent(
+                QEvent.Type.MouseMove,
+                position,
+                viewport.mapToGlobal(position),
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            ),
+        )
+
+    item_id = state.items[0].id
+    rect = lanes.sample_rect(item_id)
+    for x in (rect.left() + 1, rect.right() - 1):
+        edge = QPoint(round(x), round(rect.center().y()))
+        hover(edge)
+        assert viewport.cursor().shape() == Qt.CursorShape.SizeHorCursor
+        QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=edge)
+        assert state.active_id == item_id
+
+    QApplication.sendEvent(viewport, QEvent(QEvent.Type.Leave))
+    assert viewport.cursor().shape() == Qt.CursorShape.ArrowCursor
+    hover(rect.center().toPoint())
+    assert viewport.cursor().shape() == Qt.CursorShape.ArrowCursor
+    waveform.setXRange(0.5, 1.5, padding=0)
+    qapp.processEvents()
+    clipped = lanes.sample_rect(item_id)
+    hover(QPoint(1, round(clipped.center().y())))
+    assert viewport.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+    narrow = replace(loaded_track.candidates[0], start_seconds=0.8, end_seconds=0.813)
+    state.replace_candidates((narrow,))
+    item_id = state.items[0].id
+    rect = lanes.sample_rect(item_id)
+    press = QPoint(round(rect.right() - 1), round(rect.center().y()))
+    move = press + QPoint(25, 0)
+    hover(press)
+    assert viewport.cursor().shape() == Qt.CursorShape.SizeHorCursor
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=press)
+    QTest.mouseMove(viewport, move)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=move)
+    assert state.items[0].start_offset_ms == 0 < state.items[0].end_offset_ms

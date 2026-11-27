@@ -1,7 +1,10 @@
 """Scrollable sample rows mapped to the waveform's actual time-to-pixel transform."""
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QPen
+from dataclasses import dataclass
+from typing import Literal
+
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QContextMenuEvent, QKeyEvent, QPainter, QPen
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QMenu, QWidget
 
 from chopper.gui.lane_layout import CATEGORIES, LanePlacement, layout_samples
@@ -12,6 +15,16 @@ from chopper.gui.waveform_view import WaveformView
 
 _ROW_HEIGHT = 26
 _HEADER_HEIGHT = 24
+_EDGE_WIDTH = 6
+
+
+@dataclass
+class _BoundaryDrag:
+    item_id: int
+    boundary: Literal["start", "end"]
+    initial_offset: int
+    press_time: float
+    moved: bool = False
 
 
 class SampleLanesView(QAbstractScrollArea):
@@ -27,6 +40,7 @@ class SampleLanesView(QAbstractScrollArea):
         self._headers: list[tuple[str, int]] = []
         self._content_height = 0
         self._last_active: int | None = None
+        self._boundary_drag: _BoundaryDrag | None = None
         self._pressed: tuple[QPointF, int | None, Qt.KeyboardModifier, list[float], Qt.MouseButton] | None = (
             None
         )
@@ -53,6 +67,9 @@ class SampleLanesView(QAbstractScrollArea):
         self.viewport().update()
 
     def _sync(self) -> None:
+        drag = self._boundary_drag
+        if drag is not None and not any(item.id == drag.item_id for item in self.state.items):
+            self._clear_boundary_drag()
         self._placements = layout_samples(self.state.items)
         self.setVisible(bool(self._placements))
         self._tops.clear()
@@ -169,6 +186,65 @@ class SampleLanesView(QAbstractScrollArea):
             (p.item_id for p in self._placements if self.sample_rect(p.item_id).contains(point)), None
         )
 
+    def _edge_at(self, point: QPointF) -> tuple[int, Literal["start", "end"]] | None:
+        if not QRectF(self.viewport().rect()).contains(point):
+            return None
+        nearest: tuple[int, Literal["start", "end"]] | None = None
+        distance: float = _EDGE_WIDTH + 1
+        width = self.viewport().width()
+        for placement in self._placements:
+            rect = self.sample_rect(placement.item_id)
+            if not rect.top() <= point.y() <= rect.bottom():
+                continue
+            edges: tuple[tuple[Literal["start", "end"], float], ...] = (
+                ("start", rect.left()),
+                ("end", rect.right()),
+            )
+            for boundary, x in edges:
+                gap = abs(point.x() - x)
+                if 0 <= x < width and gap <= _EDGE_WIDTH and gap < distance:
+                    nearest = (placement.item_id, boundary)
+                    distance = gap
+        return nearest
+
+    def _time_at_x(self, x: float) -> float:
+        # The shared time axis is linear; keep its fractional pixel scale.
+        return (x - self._time_x(0)) / (self._time_x(1) - self._time_x(0))
+
+    def _move_boundary(self, point: QPointF) -> None:
+        drag = self._boundary_drag
+        if drag is None:
+            return
+        delta = round((self._time_at_x(point.x()) - drag.press_time) * 1000)
+        if delta != 0 or drag.moved:
+            drag.moved = True
+            self.state.drag_boundary_to(drag.item_id, drag.boundary, drag.initial_offset + delta)
+
+    def _clear_boundary_drag(self) -> None:
+        self._boundary_drag = None
+        self._pressed = None
+        self.viewport().unsetCursor()
+
+    def _update_edge_cursor(self, point: QPointF) -> None:
+        if self._waveform is not None and self._edge_at(point) is not None:
+            self.viewport().setCursor(Qt.CursorShape.SizeHorCursor)
+        else:
+            self.viewport().unsetCursor()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        drag = self._boundary_drag
+        if event.key() == Qt.Key.Key_Escape and drag is not None:
+            self._clear_boundary_drag()
+            self.state.set_boundary_offset(drag.item_id, drag.boundary, drag.initial_offset)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def viewportEvent(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Leave and self._boundary_drag is None:
+            self.viewport().unsetCursor()
+        return super().viewportEvent(event)
+
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         item_id = self._hit(QPointF(event.pos()))
         if not self.isEnabled() or item_id is None:
@@ -180,6 +256,9 @@ class SampleLanesView(QAbstractScrollArea):
             self.sample_export_requested.emit(item_id)
 
     def mousePressEvent(self, event) -> None:
+        if self._boundary_drag is not None:
+            event.accept()
+            return
         if (
             event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton)
             and self._waveform is not None
@@ -191,10 +270,22 @@ class SampleLanesView(QAbstractScrollArea):
                 self._waveform.viewRange()[0][:],
                 event.button(),
             )
+            if event.button() == Qt.MouseButton.LeftButton and (edge := self._edge_at(event.position())):
+                item_id, boundary = edge
+                item = next(item for item in self.state.items if item.id == item_id)
+                offset = item.start_offset_ms if boundary == "start" else item.end_offset_ms
+                self._boundary_drag = _BoundaryDrag(
+                    item_id, boundary, offset, self._time_at_x(event.position().x())
+                )
+                self.setFocus(Qt.FocusReason.MouseFocusReason)
+                self.viewport().setCursor(Qt.CursorShape.SizeHorCursor)
             event.accept()
 
     def mouseMoveEvent(self, event) -> None:
-        if self._pressed is not None and self._waveform is not None:
+        if self._boundary_drag is not None:
+            self._move_boundary(event.position())
+            event.accept()
+        elif self._pressed is not None and self._waveform is not None:
             position, _item_id, _modifiers, x_range, button = self._pressed
             dx = event.position().x() - position.x()
             if button == Qt.MouseButton.MiddleButton and abs(dx) >= QApplication.startDragDistance():
@@ -204,8 +295,26 @@ class SampleLanesView(QAbstractScrollArea):
         else:
             item_id = self._hit(event.position())
             self.viewport().setToolTip(self.sample_tooltip(item_id) if item_id is not None else "")
+            self._update_edge_cursor(event.position())
 
     def mouseReleaseEvent(self, event) -> None:
+        drag = self._boundary_drag
+        if drag is not None:
+            event.accept()
+            if event.button() != Qt.MouseButton.LeftButton:
+                return
+            self._move_boundary(event.position())
+            if self._boundary_drag is None:
+                return
+            if drag.moved:
+                self._clear_boundary_drag()
+                item = next(item for item in self.state.items if item.id == drag.item_id)
+                offset = item.start_offset_ms if drag.boundary == "start" else item.end_offset_ms
+                if offset != drag.initial_offset:
+                    self.state.click(drag.item_id)
+                self._update_edge_cursor(event.position())
+                return
+            self._boundary_drag = None
         if self._pressed is not None:
             position, item_id, modifiers, _x_range, button = self._pressed
             self._pressed = None

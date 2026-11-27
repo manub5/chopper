@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import soundfile as sf
-from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
-from PySide6.QtGui import QContextMenuEvent, QDragEnterEvent, QDragMoveEvent, QDropEvent
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
+from PySide6.QtGui import QContextMenuEvent, QDragEnterEvent, QDragMoveEvent, QDropEvent, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMenu, QMessageBox, QSplitter
 
@@ -1634,6 +1634,72 @@ def test_boundary_dialog_edit_updates_table_without_selecting_sample(
     assert table.item(0, 4).data(Qt.ItemDataRole.DisplayRole) == 20
     assert table.item(0, 5).data(Qt.ItemDataRole.DisplayRole) == -30
     assert window.sample_lanes.sample_rect(sample.id).width() < before.width()
+
+
+@pytest.mark.parametrize(("boundary", "column"), [("start", 4), ("end", 5)])
+@pytest.mark.parametrize("auto_play", [False, True])
+def test_edges_update_table_during_drag_and_preview_on_release(
+    qapp, make_window, loaded_track, monkeypatch, boundary, column, auto_play
+):
+    from chopper.gui import preview_player
+
+    window = make_window(auto_play=auto_play)
+    window._on_track_analyzed(loaded_track)
+    window.show()
+    qapp.processEvents()
+    state = window.sample_state
+    loop, shot = state.items
+    state.navigate(shot.id)
+    state.toggle_mark(loop.id)
+    state.set_boundary_offset(loop.id, boundary, 20)
+    played = []
+    monkeypatch.setattr(preview_player.sd, "play", lambda data, *args, **kwargs: played.append(data.copy()))
+    monkeypatch.setattr(preview_player.sd, "get_stream", lambda: SimpleNamespace(active=True))
+    monkeypatch.setattr(preview_player.sd, "stop", lambda **kwargs: None)
+
+    lanes = window.sample_lanes
+    lanes.reveal(loop.id)
+    rect = lanes.sample_rect(loop.id)
+    edge = rect.left() + 1 if boundary == "start" else rect.right() - 1
+    start = QPoint(round(edge), round(rect.center().y()))
+    end = QPointF(start) + QPointF(rect.width() * 0.1 / state.items[0].candidate.duration_seconds, 0)
+    viewport = lanes.viewport()
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    QApplication.sendEvent(
+        viewport,
+        QMouseEvent(
+            QEvent.Type.MouseMove,
+            end,
+            viewport.mapToGlobal(end),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        ),
+    )
+    table = window.candidates_panel.table
+    other_column = 5 if boundary == "start" else 4
+    assert table.item(0, column).data(Qt.ItemDataRole.DisplayRole) == 120
+    assert table.item(0, other_column).data(Qt.ItemDataRole.DisplayRole) == 0
+    assert lanes.sample_rect(loop.id) != rect
+    assert state.active_id == shot.id and state.marked_ids == {loop.id}
+    assert not played
+
+    QApplication.sendEvent(
+        viewport,
+        QMouseEvent(
+            QEvent.Type.MouseButtonRelease,
+            end,
+            viewport.mapToGlobal(end),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        ),
+    )
+    assert state.active_id == loop.id and state.marked_ids == {loop.id}
+    assert len(played) == int(auto_play)
+    if auto_play:
+        start_frame, end_frame = (120, 1000) if boundary == "start" else (0, 1120)
+        np.testing.assert_array_equal(played[0], loaded_track.samples[start_frame:end_frame])
 
 
 def test_adjusted_bounds_feed_preview_export_and_drag(qapp, make_window, tmp_path, loaded_track, monkeypatch):
