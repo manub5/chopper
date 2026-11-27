@@ -43,11 +43,11 @@
 **Interfaces:** `MainWindow.open_path(path: Path) -> None` ouvre un fichier ou ajoute un dossier ; `open_file(path: Path) -> None` garde son contrat. `LibraryPanel.add_dropped_path(path: Path, *, is_album: bool) -> None` ajoute une référence sans déclencher une analyse. `dolphin_service_entry(launcher: Path) -> str` dans `scripts/install_desktop.py` produit l’action ; l’installateur la suit sous le rôle `dolphin-service`.
 
 - [x] Rouge dépôt : conserver le test du lot mixte (URL distante, doublon, action déplacement refusée, originaux et piste active intacts). `test_drop_nested_album_only_appears_once` couvre l’album déjà déplié et sa piste sélectionnée, ainsi que l’album déposé sous un parent replié puis développé.
-- [ ] Rouge Dolphin : `test_dolphin_action_preserves_default_handlers` compare le choix GLib avant/après en XDG isolé, sans défaut utilisateur explicite, pour dossier et WAV. `test_dolphin_service_passes_local_path` vérifie une cible unique, `%f`, chemins de piste et d’album avec espaces, avec une sonde KDE isolée. Vérifier aussi installation refusée sans consentement, réinstallation idempotente, entrée étrangère intacte et désinstallation uniquement de l’entrée suivie et intacte.
-- [ ] Lancer `uv run --no-sync pytest -q tests/test_app.py tests/test_main_window.py tests/test_library_panel.py tests/test_desktop_install.py tests/test_install_integrations.py tests/test_uninstall.py` ; attendu sur le prototype : échecs ciblés sur les duplications et l’intégration Dolphin non corrigées.
+- [x] Rouge Dolphin : `test_dolphin_action_preserves_default_handlers` compare le choix GLib avant/après en XDG isolé, sans défaut utilisateur explicite, pour dossier et WAV. `test_dolphin_service_passes_local_path` vérifie une cible unique, `%f` et les chemins de piste et d’album avec espaces. Le passage des chemins a été vérifié avec GLib en XDG isolé. Vérifier aussi installation refusée sans consentement, réinstallation idempotente, entrée étrangère intacte et désinstallation uniquement de l’entrée suivie et intacte.
+- [x] Lancer `uv run --no-sync pytest -q tests/test_app.py tests/test_main_window.py tests/test_library_panel.py tests/test_desktop_install.py tests/test_install_integrations.py tests/test_uninstall.py` ; attendu sur le prototype : échecs ciblés sur les duplications et l’intégration Dolphin non corrigées.
 - [x] Router les cibles locales vers la bibliothèque existante ; n’accepter que `CopyAction` au sens du protocole Qt, sans toucher aux fichiers. Pour le dépôt, ignorer une entrée déjà visible à n’importe quelle profondeur ; lors du chargement différé d’une branche, ne pas recréer une entrée déjà ajoutée en racine. Garder le comportement de promotion d’une piste ouverte explicitement.
 - [x] Installer l’action `Type=Service` de Dolphin sous `$XDG_DATA_HOME/kio/servicemenus/chopper-open.desktop` (mode `0755`, consentement distinct, journal existant), `MimeType` pour pistes prises en charge et `inode/directory`, `X-KDE-Protocols=file`, `X-KDE-RequiredNumberOfUrls=1`, `Exec` avec `%f`. Garder les entrées `Type=Application` du menu et du Bureau sans `MimeType` et conserver la reconnaissance exacte des anciens raccourcis. Ne pas écrire `mimeapps.list`, ne pas modifier les caches système ; le journal de désinstallation doit tolérer l’absence du nouveau rôle dans les installations existantes.
-- [ ] Relancer le ciblage ci-dessus et `QT_QPA_PLATFORM=offscreen uv run --no-sync pytest -q` : aucun échec. Vérifier Ruff, mypy, Bandit, les hooks et le diff. Décrire la distinction entre sondes isolées et menu dans Dolphin réel. Commit local, puis validation.
+- [x] Relancer le ciblage ci-dessus et `QT_QPA_PLATFORM=offscreen uv run --no-sync pytest -q` : aucun échec. Vérifier Ruff, mypy, Bandit, les hooks et le diff. Décrire la distinction entre sondes isolées et menu dans Dolphin réel. Commit local, puis validation.
 
 ### Task 3: Mémoire des dialogues et instances indépendantes
 
@@ -55,10 +55,10 @@
 
 **Interfaces:** un emplacement accepté par usage (`library`, `album`, `track`, `export`) ; la piste mémorise son dossier parent. Le réglage existant `export_dir` reste la destination choisie explicitement.
 
-- [ ] Rouge : tester les quatre emplacements indépendants après recréation de la fenêtre, annulation sans écriture, dossier supprimé, et absence de réglage implicite d’export. Faire tourner deux processus synchronisés avec le même espace de test : lecture/écriture de cache, sauvegarde de changements de préférences distincts et deux exports vers un même dossier. Un comportement déjà correct devient un test de régression, pas un échec artificiel.
-- [ ] `uv run --no-sync pytest -q tests/test_settings.py tests/test_main_window.py tests/test_settings_dialog.py tests/test_export_folder_dialog.py tests/test_multi_instance.py` ; localiser précisément les conflits observés.
-- [ ] Mémoriser uniquement les choix acceptés et réutiliser une destination seulement si elle est encore accessible. Empêcher une écriture de préférence indépendante d’en écraser une autre ; ne modifier la gestion du cache ou des exports que si les sondes le nécessitent.
-- [ ] Relancer les sondes et la suite ; documenter le comportement lorsque deux instances éditent volontairement le même champ. Commit, puis validation.
+- [x] Rouge : tester les quatre emplacements indépendants après recréation de la fenêtre, annulation sans écriture, dossier supprimé, et absence de réglage implicite d’export. Faire tourner deux processus synchronisés avec le même espace de test : lecture/écriture de cache, sauvegarde de changements de préférences distincts et deux exports vers un même dossier. Un comportement déjà correct devient un test de régression, pas un échec artificiel.
+- [x] `uv run --no-sync pytest -q tests/test_settings.py tests/test_main_window.py tests/test_settings_dialog.py tests/test_export_folder_dialog.py tests/test_multi_instance.py` ; localiser précisément les conflits observés.
+- [x] Mémoriser uniquement les choix acceptés et réutiliser une destination seulement si elle est encore accessible. Empêcher une écriture de préférence indépendante d’en écraser une autre ; ne modifier la gestion du cache ou des exports que si les sondes le nécessitent.
+- [x] Relancer les sondes et la suite ; documenter le comportement lorsque deux instances éditent volontairement le même champ. Commit, puis validation.
 
 ### Task 4: Longueurs harmonisées et durée fixe des one-shots
 
@@ -66,10 +66,10 @@
 
 **Interfaces:** `LOOP_LENGTHS_BARS` est le catalogue de choix des deux interfaces, sans modifier la sélection automatique par défaut. Le réglage `one_shot_duration_seconds` succède à `max_one_shot_seconds` avec lecture rétrocompatible du TOML ; l’option de découpe de la tâche 5 prend la durée dans le même réglage temporaire.
 
-- [ ] Rouge : tester les cinq longueurs disponibles dans les deux interfaces, leur persistance et les défauts historiques. Tester un one-shot de durée donnée malgré silence et attaque suivante, le raccourcissement à la limite, aucune sortie vide, et migration numérique sans écriture lors de la lecture.
-- [ ] `uv run --no-sync pytest -q tests/test_settings.py tests/test_settings_dialog.py tests/test_candidates.py tests/test_candidate_window.py tests/test_workers.py` ; constater que les longueurs et les durées ne correspondent pas encore.
-- [ ] Séparer les choix autorisés des défauts, garder l’analyse existante, remodeler la fin de one-shot en durée fixe bornée par la source ou la sélection. Mettre à jour les appels au moteur et les libellés anglais.
-- [ ] Relancer tests ciblés et complets ; décrire l’effet de la migration sur les prochains résultats. Commit, puis validation.
+- [x] Rouge : tester les cinq longueurs disponibles dans les deux interfaces, leur persistance et les défauts historiques. Tester un one-shot de durée donnée malgré silence et attaque suivante, le raccourcissement à la limite, aucune sortie vide, et migration numérique sans écriture lors de la lecture.
+- [x] `uv run --no-sync pytest -q tests/test_settings.py tests/test_settings_dialog.py tests/test_candidates.py tests/test_candidate_window.py tests/test_workers.py` ; constater que les longueurs et les durées ne correspondent pas encore.
+- [x] Séparer les choix autorisés des défauts, garder l’analyse existante, remodeler la fin de one-shot en durée fixe bornée par la source ou la sélection. Mettre à jour les appels au moteur et les libellés anglais.
+- [x] Relancer tests ciblés et complets ; décrire l’effet de la migration sur les prochains résultats. Commit, puis validation.
 
 ### Task 5: Options de découpe en ligne de commande
 
@@ -77,10 +77,10 @@
 
 **Interfaces:** `--start SECONDS` (défaut 0), `--end SECONDS` (défaut fin de piste), `--bars BARS` (un choix du catalogue), `--one-shot-duration SECONDS` (0,1 à 30), `--max-samples N` (1 à 64), `--export-dir PATH`. Options réservées à une piste ; sans `--bars`, utiliser les longueurs automatiques configurées. Réutiliser `open_path` et le réglage de durée des tâches précédentes.
 
-- [ ] Rouge : tester une piste relative avec espaces depuis un autre dossier, les options Qt existantes, une plage bornée avec boucles et one-shots, la distinction entre affichage seul et export explicite. Tester NaN, bornes inversées ou hors piste, option appliquée à un dossier, annulation d’analyse et absence de modification des préférences.
-- [ ] `uv run --no-sync pytest -q tests/test_app.py tests/test_main_window.py tests/test_install.py` ; attendu : options nouvelles non reconnues et chemin d’appel perdu par le lanceur actuel.
-- [ ] Valider les arguments avant la recherche, puis les bornes par rapport au nombre de trames décodées avant tout export. Appliquer les options à la requête en mémoire, réutiliser les workers ; attendre un résultat valide avant de rendre les résultats définitifs ou d’exporter. Préserver le comportement sans option et les arguments relatifs au dossier d’appel.
-- [ ] Relancer tests ciblés et complets, documenter des exemples reproductibles. Commit, puis validation.
+- [x] Rouge : tester une piste relative avec espaces depuis un autre dossier, les options Qt existantes, une plage bornée avec boucles et one-shots, la distinction entre affichage seul et export explicite. Tester NaN, bornes inversées ou hors piste, option appliquée à un dossier, annulation d’analyse et absence de modification des préférences.
+- [x] `uv run --no-sync pytest -q tests/test_app.py tests/test_main_window.py tests/test_install.py` ; attendu : options nouvelles non reconnues et chemin d’appel perdu par le lanceur actuel.
+- [x] Valider les arguments avant la recherche, puis les bornes par rapport au nombre de trames décodées avant tout export. Appliquer les options à la requête en mémoire, réutiliser les workers ; attendre un résultat valide avant de rendre les résultats définitifs ou d’exporter. Préserver le comportement sans option et les arguments relatifs au dossier d’appel.
+- [x] Relancer tests ciblés et complets, documenter des exemples reproductibles. Commit, puis validation.
 
 ### Task 6: Rendu audio partagé du changement de vitesse
 
@@ -88,10 +88,10 @@
 
 **Interfaces:** distinguer `Candidate.bpm` (courant), `source_bpm: float | None` et `playback_rate: float` (défaut `1.0`) ; les bornes restent en temps source. `render_candidate(samples, sample_rate, candidate) -> np.ndarray` sert à la préécoute et aux exports sur une même base de trames. L’édition de la tâche 7 produit ces candidats sans changer leur identité dans l’interface.
 
-- [ ] Rouge : rendre une sinusoïde stéréo 120 → 150 BPM, vérifier durée, fréquence audio, canaux conservés et fréquence de sortie inchangée ; tester un ralentissement, le rendu à vitesse 1, la borne de rendu, la préécoute, les exports WAV/FLAC et le WAV du glisser-déposer. Les sorties ordinaires gardent leur protection contre les collisions.
-- [ ] `uv run --no-sync pytest -q tests/test_sample_render.py tests/test_audio_io.py tests/test_exporting.py tests/test_naming.py tests/test_preview_player.py` ; attendu : rendu accéléré absent.
-- [ ] Extraire le passage source une fois par rendu, rééchantillonner sur l’axe du temps avec librosa/SoXR `soxr_hq` et conserver la fréquence de sortie. Refuser avant allocation les valeurs non finies, hors bornes ou entraînant un rendu vide/excessif ; définir et tester une limite de rendu à partir de la taille de sortie. Calculer la durée présentée à partir de la même règle de trames. Inclure le BPM saisi dans le nom d’export, même pour un one-shot, si renseigné.
-- [ ] Relancer tests ciblés et complets ; vérifier l’égalité préécoute/export à la quantification près. Commit, puis validation.
+- [x] Rouge : rendre une sinusoïde stéréo 120 → 150 BPM, vérifier durée, fréquence audio, canaux conservés et fréquence de sortie inchangée ; tester un ralentissement, le rendu à vitesse 1, la borne de rendu, la préécoute, les exports WAV/FLAC et le WAV du glisser-déposer. Les sorties ordinaires gardent leur protection contre les collisions.
+- [x] `uv run --no-sync pytest -q tests/test_sample_render.py tests/test_audio_io.py tests/test_exporting.py tests/test_naming.py tests/test_preview_player.py` ; attendu : rendu accéléré absent.
+- [x] Extraire le passage source une fois par rendu, rééchantillonner sur l’axe du temps avec librosa/SoXR `soxr_hq` et conserver la fréquence de sortie. Refuser avant allocation les valeurs non finies, hors bornes ou entraînant un rendu vide/excessif ; définir et tester une limite de rendu à partir de la taille de sortie. Calculer la durée présentée à partir de la même règle de trames. Inclure le BPM saisi dans le nom d’export, même pour un one-shot, si renseigné.
+- [x] Relancer tests ciblés et complets ; vérifier l’égalité préécoute/export à la quantification près. Commit, puis validation.
 
 ### Task 7: Édition du BPM dans le tableau
 
@@ -99,13 +99,18 @@
 
 **Interfaces:** la demande d’édition transporte un identifiant d’échantillon ; une édition valide remplace uniquement les propriétés de ce même identifiant. La vitesse et l’étiquette restent indépendantes.
 
-- [ ] Rouge : éditer la cellule BPM sur une ligne distincte de la sélection, vérifier 120 → 150 en accélération puis 160 en **BPM only**, vitesse identique après l’étiquette et durée toujours visible. Tester annulation, BPM invalide, one-shot sans référence, ligne devenue obsolète, préécoute en cours, session verrouillée et conservation du marquage.
-- [ ] `uv run --no-sync pytest -q tests/test_candidates_panel.py tests/test_sample_state.py tests/test_main_window.py` ; attendu : la cellule n’offre pas encore d’édition.
-- [ ] Ouvrir l’éditeur uniquement depuis la colonne BPM, en réutilisant le rendu de la tâche 6. Pour **Change speed**, appliquer la nouvelle vitesse par rapport au tempo source et jamais au dernier tempo affiché. Mettre à jour le tableau sans déplacer les rectangles ni déclencher de lecture spontanée ; ne pas permettre un changement non voulu pendant un export ou une recherche.
-- [ ] Relancer tests ciblés et complets ; vérifier l’affichage clair/sombre et documenter les deux modes. Commit, puis validation.
+- [x] Rouge : éditer la cellule BPM sur une ligne distincte de la sélection, vérifier 120 → 150 en accélération puis 160 en **BPM only**, vitesse identique après l’étiquette et durée toujours visible. Tester annulation, BPM invalide, one-shot sans référence, ligne devenue obsolète, préécoute en cours, session verrouillée et conservation du marquage.
+- [x] `uv run --no-sync pytest -q tests/test_candidates_panel.py tests/test_sample_state.py tests/test_main_window.py` ; attendu : la cellule n’offre pas encore d’édition.
+- [x] Ouvrir l’éditeur uniquement depuis la colonne BPM, en réutilisant le rendu de la tâche 6. Pour **Change speed**, appliquer la nouvelle vitesse par rapport au tempo source et jamais au dernier tempo affiché. Mettre à jour le tableau sans déplacer les rectangles ni déclencher de lecture spontanée ; ne pas permettre un changement non voulu pendant un export ou une recherche.
+- [x] Relancer tests ciblés et complets ; vérifier l’affichage clair/sombre et documenter les deux modes. Commit, puis validation.
 
 ### Task 8: Revue, intégration et publication
 
-- [ ] Effectuer la revue indépendante du lot, reproduire et corriger les défauts importants, mettre à jour `docs/HISTORIQUE.md`. Relancer `uv run --no-sync pytest -q`, Ruff, mypy, Bandit, `git diff --check` et `uv run --no-sync pre-commit run --all-files` sur le résultat à intégrer.
-- [ ] Vérifier la branche habituelle et l’avance rapide ; laisser les changements locaux intacts, particulièrement `.pre-commit-config.yaml`. En cas de divergence, ne pas forcer l’intégration ; vérifier le résultat en isolation avant toute fusion dans le dossier habituel.
-- [ ] Contrôler avec Gitleaks en masquant les résultats et examiner les chemins concernés par **tous** les commits sortants. Refaire les tests sur le résultat intégré. Demander la confirmation de la destination du push ; ne rien envoyer si une vérification échoue. Après le push, vérifier la référence distante et distinguer tests automatisés et limites de recette réelle.
+- [x] Effectuer la revue indépendante du lot, reproduire et corriger les défauts importants, mettre à jour `docs/HISTORIQUE.md`. Relancer `uv run --no-sync pytest -q`, Ruff, mypy, Bandit, `git diff --check` et `uv run --no-sync pre-commit run --all-files` sur le résultat à intégrer.
+- [x] Vérifier la branche habituelle et l’avance rapide ; laisser les changements locaux intacts, particulièrement `.pre-commit-config.yaml`. En cas de divergence, ne pas forcer l’intégration ; vérifier le résultat en isolation avant toute fusion dans le dossier habituel.
+- [x] Contrôler avec Gitleaks en masquant les résultats et examiner les chemins concernés par **tous** les commits sortants. Refaire les tests sur le résultat intégré. Demander la confirmation de la destination du push ; ne rien envoyer si une vérification échoue. Après le push, vérifier la référence distante et distinguer tests automatisés et limites de recette réelle.
+
+**Bilan :** le correctif de revue et le lot intégré ont été publiés sans force
+sur `manub5/chopper:main` à `afdc3a6`. La suite sur la version intégrée a donné
+895 réussites en environnement XDG isolé. Les essais réels dans Dolphin, sur
+un NAS et dans un logiciel audio restent à faire sur la machine cible.
