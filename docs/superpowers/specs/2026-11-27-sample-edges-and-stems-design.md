@@ -36,6 +36,22 @@ jour et créerait deux représentations concurrentes.
   depuis le tableau, les limites, l’annulation, la préécoute activée et
   désactivée, et les gestes de navigation existants.
 
+### Retouche de précision : Maj + glisser
+
+Si **Maj** est maintenue au début du glisser d’un bord, chaque tranche de
+4 pixels logiques déplace la borne de 5 ms, à gauche comme à droite,
+indépendamment du zoom. Le mode choisi au début reste actif jusqu’au
+relâchement. Le premier cran part de la valeur courante, même si celle-ci
+n’est pas un multiple de 5 ms. Une limite de piste ou de durée peut arrêter
+le dernier cran à moins de 5 ms.
+
+Le glisser normal garde sa correspondance avec l’axe du temps : imposer un
+cran de 5 ms à ce geste seul ne le rendrait pas plus précis quand un pixel
+représente déjà davantage. Le mode précis réutilise le tableau, les limites,
+Échap et la préécoute au relâchement, sans charger ni rendre d’audio pendant
+le geste. Vérifier le même cran à deux zooms différents et documenter le
+raccourci dans le README. Cette retouche reste dans l’étape 1.
+
 ## 2. Envoyer un sample au séparateur de stems
 
 Ajouter **Send to stem separator** aux menus contextuels du tableau et des
