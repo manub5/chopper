@@ -49,6 +49,18 @@
 - [x] **Mettre à jour le README.** Documenter les bords déplaçables, les valeurs communes avec le tableau, Échap et la préécoute au relâchement.
 - [x] **Vérifier et livrer localement.** Relancer le ciblage, puis `QT_QPA_PLATFORM=offscreen uv run --no-sync pytest -q` avec XDG isolé. Attendu : aucun échec, y compris navigation et sélection existantes. Exécuter `git diff --check` et committer avec les hooks : `Permet d’ajuster les bornes d’un sample à la souris`. Rendre compte et s’arrêter.
 
+#### Retouche de l’étape 1 : crans de 5 ms avec Maj
+
+Modifier `src/chopper/gui/sample_lanes.py` et `README.md`. Tester les gestes
+dans `tests/test_sample_lanes.py`. `SampleState.drag_boundary_to(...)` reste
+le seul chemin de validation et d’application pendant le geste.
+
+- [ ] **Écrire la régression.** Dans `test_shift_edge_drag_uses_fixed_steps_at_any_zoom`, paramétrer deux zooms, les deux bords et les deux directions. Depuis un décalage de `+17 ms`, envoyer un mouvement de `3`, `4` puis `8` pixels dans la direction testée : attendre `17`, `17 ± 5`, puis `17 ± 10 ms`. Relâcher Maj après le pressé et vérifier les mêmes crans ; l’autre borne ne bouge pas. Vérifier qu’aucune lecture ne part pendant le geste et qu’au relâchement le sample ajusté devient actif et joue une fois si la préécoute est activée. Dans `test_shift_edge_drag_can_reach_track_boundary_and_cancel`, partir à `+2 ms` d’un début de sample situé à `0`, déplacer de `-4` pixels : attendre `0 ms`, puis `+2 ms` après Échap et aucune lecture.
+- [ ] **Constater le rouge.** `QT_QPA_PLATFORM=offscreen uv run --no-sync pytest -q tests/test_sample_lanes.py -k shift_edge_drag`. Attendu : le déplacement suit encore l’axe du temps au lieu des crans.
+- [ ] **Appliquer le mode précis au geste.** Dans `SampleLanesView.mousePressEvent`, capturer le mode Maj et l’abscisse de départ en pixels logiques. Dans `_move_boundary(self, point: QPointF) -> None`, en mode précis, ajouter `5 × trunc((x - x_initial) / 4)` au décalage initial. Conserver le calcul existant sans Maj, la validation commune et le traitement d’Échap et du relâchement. Aucun rendu audio pendant le déplacement.
+- [ ] **Documenter le raccourci.** Dans le README, préciser que Maj doit être maintenue au début et qu’un cran vaut 5 ms, quel que soit le zoom.
+- [ ] **Vérifier et livrer localement.** Relancer les tests de la retouche, les régressions du glisser normal et du zoom, puis `QT_QPA_PLATFORM=offscreen uv run --no-sync pytest -q` avec XDG isolé. Attendu : aucun échec. Vérifier `git diff --check`, committer avec les hooks (`Affine le réglage des bornes avec Maj`), puis rendre compte et s’arrêter avant l’étape 2.
+
 ### Task 2: Envoyer un sample au séparateur de stems
 
 **Files:**
