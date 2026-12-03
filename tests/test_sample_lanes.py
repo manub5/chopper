@@ -266,6 +266,61 @@ def test_edge_drag_escape_and_stale_target(lane_ui, loaded_track):
     assert state.active_id is None and not requests
 
 
+@pytest.mark.parametrize("zoom", [(0, 3), (0.25, 1.65)])
+@pytest.mark.parametrize("boundary", ["start", "end"])
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_shift_edge_drag_uses_fixed_steps_at_any_zoom(lane_ui, loaded_track, zoom, boundary, direction):
+    _, waveform, state, lanes = lane_ui
+    loop = replace(loaded_track.candidates[0], start_seconds=0.5, end_seconds=1.3)
+    state.replace_candidates((loop,))
+    waveform.setXRange(*zoom, padding=0)
+    item_id = state.items[0].id
+    state.set_boundary_offset(item_id, boundary, 17)
+    state.set_auto_play(True)
+    requests = []
+    state.play_requested.connect(lambda sample_id, token: requests.append(sample_id))
+
+    viewport = lanes.viewport()
+    rect = lanes.sample_rect(item_id)
+    x = rect.left() + 1 if boundary == "start" else rect.right() - 1
+    origin = QPoint(round(x), round(rect.center().y()))
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, origin)
+    for pixels, milliseconds in ((3, 0), (4, 5), (8, 10)):
+        # Mouse moves and release have no Shift modifier after the initial press.
+        QTest.mouseMove(viewport, origin + QPoint(direction * pixels, 0))
+        item = state.items[0]
+        expected = 17 + direction * milliseconds
+        expected_offsets = (expected, 0) if boundary == "start" else (0, expected)
+        assert (item.start_offset_ms, item.end_offset_ms) == expected_offsets
+        assert not requests
+
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=origin + QPoint(direction * 8, 0))
+    assert state.active_id == item_id
+    assert requests == [item_id]
+    assert (state.items[0].start_offset_ms, state.items[0].end_offset_ms) == expected_offsets
+
+
+def test_shift_edge_drag_can_reach_track_boundary_and_cancel(lane_ui):
+    _, _, state, lanes = lane_ui
+    viewport = lanes.viewport()
+    item_id = state.items[0].id
+    state.set_boundary_offset(item_id, "start", 2)
+    state.set_auto_play(True)
+    requests = []
+    state.play_requested.connect(lambda *args: requests.append(args))
+    rect = lanes.sample_rect(item_id)
+    origin = QPoint(round(rect.left() + 1), round(rect.center().y()))
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, origin)
+    QTest.mouseMove(viewport, origin - QPoint(3, 0))
+    assert state.items[0].start_offset_ms == 2
+    QTest.mouseMove(viewport, origin - QPoint(4, 0))
+    assert state.items[0].start_offset_ms == 0
+    QTest.keyClick(lanes, Qt.Key.Key_Escape)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=origin - QPoint(4, 0))
+    assert state.items[0].start_offset_ms == 2
+    assert not requests
+
+
 def test_edge_hover_narrow_rectangles_and_navigation(lane_ui, loaded_track, qapp):
     _, waveform, state, lanes = lane_ui
     viewport = lanes.viewport()

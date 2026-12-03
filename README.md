@@ -155,6 +155,8 @@ To trim or extend a sample without changing its pitch, drag the left or right
 edge of its rectangle. The same **Start offset (ms)** and **End offset (ms)**
 values update in the table as you drag. Press **Esc** to cancel. On release,
 the adjusted sample becomes active and plays once if **Auto-preview** is on.
+For fine adjustments at any zoom level, hold **Shift** when you start dragging:
+the edge moves in 5 ms steps, one step per four pixels of mouse movement.
 
 For a precise adjustment, double-click either offset in the table. Negative
 values move that boundary earlier, positive values move it later, and `0`

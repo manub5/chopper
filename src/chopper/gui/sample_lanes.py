@@ -1,5 +1,6 @@
 """Scrollable sample rows mapped to the waveform's actual time-to-pixel transform."""
 
+import math
 from dataclasses import dataclass
 from typing import Literal
 
@@ -16,6 +17,8 @@ from chopper.gui.waveform_view import WaveformView
 _ROW_HEIGHT = 26
 _HEADER_HEIGHT = 24
 _EDGE_WIDTH = 6
+_FINE_DRAG_STEP_PIXELS = 4
+_FINE_DRAG_STEP_MS = 5
 
 
 @dataclass
@@ -23,7 +26,8 @@ class _BoundaryDrag:
     item_id: int
     boundary: Literal["start", "end"]
     initial_offset: int
-    press_time: float
+    press_x: float
+    press_time: float | None
     moved: bool = False
 
 
@@ -215,7 +219,11 @@ class SampleLanesView(QAbstractScrollArea):
         drag = self._boundary_drag
         if drag is None:
             return
-        delta = round((self._time_at_x(point.x()) - drag.press_time) * 1000)
+        if drag.press_time is None:
+            steps = math.trunc((point.x() - drag.press_x) / _FINE_DRAG_STEP_PIXELS)
+            delta = steps * _FINE_DRAG_STEP_MS
+        else:
+            delta = round((self._time_at_x(point.x()) - drag.press_time) * 1000)
         if delta != 0 or drag.moved:
             drag.moved = True
             self.state.drag_boundary_to(drag.item_id, drag.boundary, drag.initial_offset + delta)
@@ -274,9 +282,10 @@ class SampleLanesView(QAbstractScrollArea):
                 item_id, boundary = edge
                 item = next(item for item in self.state.items if item.id == item_id)
                 offset = item.start_offset_ms if boundary == "start" else item.end_offset_ms
-                self._boundary_drag = _BoundaryDrag(
-                    item_id, boundary, offset, self._time_at_x(event.position().x())
-                )
+                press_x = event.position().x()
+                fine_drag = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+                press_time = None if fine_drag else self._time_at_x(press_x)
+                self._boundary_drag = _BoundaryDrag(item_id, boundary, offset, press_x, press_time)
                 self.setFocus(Qt.FocusReason.MouseFocusReason)
                 self.viewport().setCursor(Qt.CursorShape.SizeHorCursor)
             event.accept()
