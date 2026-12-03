@@ -174,8 +174,9 @@ Choose an export folder where only you and applications you trust can write.
 The exporter avoids name collisions between ordinary exports, but is not designed
 to protect against other users changing files in a shared writable folder.
 
-On the first export or attempted drag, choose your **sample folder**. There is
-no forced Documents folder or setup prompt at startup. The path is remembered
+The first time you export, drag a sample or send one to the stem separator,
+choose your **sample folder**. There is no forced Documents folder or setup
+prompt at startup. The path is remembered
 and can be changed in **Settings**. After setting it up during the first drag,
 drag the sample again; setup itself creates no audio. Canceling setup writes nothing.
 
@@ -186,6 +187,12 @@ Chopper never cleans these files up automatically. Do not move files still
 referenced by a DAW project. In Bitwig, use **File → Collect and Save** to collect
 external audio into the project folder before archiving or sharing the project.
 Qt's reported drop result alone does not prove that a DAW imported the sample.
+
+To send a sample for stem separation, right-click its row or rectangle and
+choose **Send to stem separator**. Chopper saves the current sample as a permanent
+24-bit WAV in `<sample folder>/stems/`, including any boundary or speed changes.
+The `separateur-de-stems-ui` command must be on your `PATH`. If it cannot be
+started, the WAV stays in `stems/` so you can open it later.
 
 ## Chop a selected passage
 

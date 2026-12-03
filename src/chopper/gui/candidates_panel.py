@@ -45,6 +45,7 @@ class SampleTable(QTableWidget):
     sample_clicked = Signal(int, bool)
     handle_drag_requested = Signal(int)
     sample_export_requested = Signal(int)
+    sample_stem_requested = Signal(int)
     boundary_edit_requested = Signal(int, str)
     bpm_edit_requested = Signal(int)
 
@@ -137,14 +138,19 @@ class SampleTable(QTableWidget):
         item_id = cell.data(Qt.ItemDataRole.UserRole)
         event.accept()
         menu = QMenu()
-        action = menu.addAction("Export")
-        if menu.exec(event.globalPos()) == action:
+        export = menu.addAction("Export")
+        stem = menu.addAction("Send to stem separator")
+        action = menu.exec(event.globalPos())
+        if action == export:
             self.sample_export_requested.emit(item_id)
+        elif action == stem:
+            self.sample_stem_requested.emit(item_id)
 
 
 class CandidatesPanel(QWidget):
     export_requested = Signal(str)
     sample_export_requested = Signal(int)
+    sample_stem_requested = Signal(int)
     drag_requested = Signal(int)
     boundary_edit_requested = Signal(int, str)
     bpm_edit_requested = Signal(int)
@@ -177,6 +183,7 @@ class CandidatesPanel(QWidget):
         self.table.sample_clicked.connect(state.click)
         self.table.handle_drag_requested.connect(self.drag_requested.emit)
         self.table.sample_export_requested.connect(self.sample_export_requested.emit)
+        self.table.sample_stem_requested.connect(self.sample_stem_requested.emit)
         self.table.boundary_edit_requested.connect(self.boundary_edit_requested.emit)
         self.table.bpm_edit_requested.connect(self.bpm_edit_requested.emit)
         self.table.currentCellChanged.connect(self._navigate)

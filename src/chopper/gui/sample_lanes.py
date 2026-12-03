@@ -27,12 +27,13 @@ class _BoundaryDrag:
     boundary: Literal["start", "end"]
     initial_offset: int
     press_x: float
-    press_time: float | None
+    ms_per_pixel: float | None
     moved: bool = False
 
 
 class SampleLanesView(QAbstractScrollArea):
     sample_export_requested = Signal(int)
+    sample_stem_requested = Signal(int)
 
     def __init__(self, state: SampleState, parent: QWidget | None = None):
         super().__init__(parent)
@@ -194,7 +195,7 @@ class SampleLanesView(QAbstractScrollArea):
         if not QRectF(self.viewport().rect()).contains(point):
             return None
         nearest: tuple[int, Literal["start", "end"]] | None = None
-        distance: float = _EDGE_WIDTH + 1
+        closest = (float(_EDGE_WIDTH + 1), True)
         width = self.viewport().width()
         for placement in self._placements:
             rect = self.sample_rect(placement.item_id)
@@ -206,24 +207,23 @@ class SampleLanesView(QAbstractScrollArea):
             )
             for boundary, x in edges:
                 gap = abs(point.x() - x)
-                if 0 <= x < width and gap <= _EDGE_WIDTH and gap < distance:
+                # At a shared edge, prefer the rectangle under the pointer.
+                rank = (gap, not rect.left() < point.x() < rect.right())
+                if 0 <= x < width and gap <= _EDGE_WIDTH and rank < closest:
                     nearest = (placement.item_id, boundary)
-                    distance = gap
+                    closest = rank
         return nearest
-
-    def _time_at_x(self, x: float) -> float:
-        # The shared time axis is linear; keep its fractional pixel scale.
-        return (x - self._time_x(0)) / (self._time_x(1) - self._time_x(0))
 
     def _move_boundary(self, point: QPointF) -> None:
         drag = self._boundary_drag
         if drag is None:
             return
-        if drag.press_time is None:
-            steps = math.trunc((point.x() - drag.press_x) / _FINE_DRAG_STEP_PIXELS)
+        dx = point.x() - drag.press_x
+        if drag.ms_per_pixel is None:
+            steps = math.trunc(dx / _FINE_DRAG_STEP_PIXELS)
             delta = steps * _FINE_DRAG_STEP_MS
         else:
-            delta = round((self._time_at_x(point.x()) - drag.press_time) * 1000)
+            delta = round(dx * drag.ms_per_pixel)
         if delta != 0 or drag.moved:
             drag.moved = True
             self.state.drag_boundary_to(drag.item_id, drag.boundary, drag.initial_offset + delta)
@@ -233,23 +233,40 @@ class SampleLanesView(QAbstractScrollArea):
         self._pressed = None
         self.viewport().unsetCursor()
 
+    def _cancel_boundary_drag(self) -> None:
+        drag = self._boundary_drag
+        if drag is not None:
+            self._clear_boundary_drag()
+            self.state.set_boundary_offset(drag.item_id, drag.boundary, drag.initial_offset)
+
     def _update_edge_cursor(self, point: QPointF) -> None:
         if self._waveform is not None and self._edge_at(point) is not None:
             self.viewport().setCursor(Qt.CursorShape.SizeHorCursor)
         else:
             self.viewport().unsetCursor()
 
+    def event(self, event: QEvent) -> bool:
+        if (
+            event.type() == QEvent.Type.ShortcutOverride
+            and isinstance(event, QKeyEvent)
+            and event.key() == Qt.Key.Key_Escape
+            and self._boundary_drag is not None
+        ):
+            event.accept()
+            return True
+        return super().event(event)
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        drag = self._boundary_drag
-        if event.key() == Qt.Key.Key_Escape and drag is not None:
-            self._clear_boundary_drag()
-            self.state.set_boundary_offset(drag.item_id, drag.boundary, drag.initial_offset)
+        if event.key() == Qt.Key.Key_Escape and self._boundary_drag is not None:
+            self._cancel_boundary_drag()
             event.accept()
             return
         super().keyPressEvent(event)
 
     def viewportEvent(self, event: QEvent) -> bool:
-        if event.type() == QEvent.Type.Leave and self._boundary_drag is None:
+        if event.type() == QEvent.Type.UngrabMouse:
+            self._cancel_boundary_drag()
+        elif event.type() == QEvent.Type.Leave and self._boundary_drag is None:
             self.viewport().unsetCursor()
         return super().viewportEvent(event)
 
@@ -259,9 +276,13 @@ class SampleLanesView(QAbstractScrollArea):
             return
         event.accept()
         menu = QMenu()
-        action = menu.addAction("Export")
-        if menu.exec(event.globalPos()) == action:
+        export = menu.addAction("Export")
+        stem = menu.addAction("Send to stem separator")
+        action = menu.exec(event.globalPos())
+        if action == export:
             self.sample_export_requested.emit(item_id)
+        elif action == stem:
+            self.sample_stem_requested.emit(item_id)
 
     def mousePressEvent(self, event) -> None:
         if self._boundary_drag is not None:
@@ -284,15 +305,19 @@ class SampleLanesView(QAbstractScrollArea):
                 offset = item.start_offset_ms if boundary == "start" else item.end_offset_ms
                 press_x = event.position().x()
                 fine_drag = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-                press_time = None if fine_drag else self._time_at_x(press_x)
-                self._boundary_drag = _BoundaryDrag(item_id, boundary, offset, press_x, press_time)
+                # Zooming during a drag must not move the edge by itself.
+                ms_per_pixel = None if fine_drag else 1000 / (self._time_x(1) - self._time_x(0))
+                self._boundary_drag = _BoundaryDrag(item_id, boundary, offset, press_x, ms_per_pixel)
                 self.setFocus(Qt.FocusReason.MouseFocusReason)
                 self.viewport().setCursor(Qt.CursorShape.SizeHorCursor)
             event.accept()
 
     def mouseMoveEvent(self, event) -> None:
         if self._boundary_drag is not None:
-            self._move_boundary(event.position())
+            if event.buttons() & Qt.MouseButton.LeftButton:
+                self._move_boundary(event.position())
+            else:
+                self._cancel_boundary_drag()
             event.accept()
         elif self._pressed is not None and self._waveform is not None:
             position, _item_id, _modifiers, x_range, button = self._pressed

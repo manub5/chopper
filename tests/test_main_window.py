@@ -5,8 +5,15 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import soundfile as sf
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
-from PySide6.QtGui import QContextMenuEvent, QDragEnterEvent, QDragMoveEvent, QDropEvent, QMouseEvent
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QProcess, Qt, QTimer, QUrl
+from PySide6.QtGui import (
+    QContextMenuEvent,
+    QDragEnterEvent,
+    QDragMoveEvent,
+    QDropEvent,
+    QKeyEvent,
+    QMouseEvent,
+)
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMenu, QMessageBox, QSplitter
 
@@ -149,7 +156,7 @@ def test_context_export_targets_the_clicked_sample(
             timer.stop()
 
     right_click()
-    assert opened == ([] if scenario == "empty" else [["Export"]])
+    assert opened == ([] if scenario == "empty" else [["Export", "Send to stem separator"]])
     assert not played
     if scenario != "stale":
         assert state.active_id == active.id and state.marked_ids == {active.id}
@@ -1448,9 +1455,157 @@ def test_first_use_failed_save_never_exports_or_starts_transfer(
     assert "Could not save the sample folder:" in window.status_bar.currentMessage()
 
 
-def test_first_handle_gesture_sets_up_then_second_gesture_transfers_once(
-    qapp, make_window, loaded_track, tmp_path, monkeypatch
+@pytest.mark.parametrize("view_name", ["table", "lanes"])
+@pytest.mark.parametrize("scenario", ["send", "cancel_menu", "cancel_folder", "stale"])
+def test_stem_context_menu_targets_clicked_sample(
+    qapp, make_window, loaded_track, monkeypatch, tmp_path, view_name, scenario
 ):
+    destination = tmp_path / "sample folder"
+    window = make_window(export_dir=str(destination) if scenario in {"send", "cancel_menu"} else None)
+    window._on_track_analyzed(loaded_track)
+    window.show()
+    qapp.processEvents()
+    state = window.sample_state
+    active, target = state.items
+    state.navigate(active.id)
+    state.toggle_mark(active.id)
+    if view_name == "table":
+        view = window.candidates_panel.table
+        point = view.visualItemRect(view.item(1, 0)).center()
+    else:
+        view = window.sample_lanes
+        view.reveal(target.id)
+        point = view.sample_rect(target.id).center().toPoint()
+
+    def pick_folder(*args):
+        if scenario == "stale":
+            state.replace_candidates(loaded_track.candidates)
+            return destination
+        assert scenario == "cancel_folder"
+        return None
+
+    menu_actions = []
+
+    def choose():
+        menu = QApplication.activePopupWidget()
+        if not isinstance(menu, QMenu):
+            return
+        menu_actions.extend(action.text() for action in menu.actions())
+        if scenario == "cancel_menu" or len(menu_actions) < 2:
+            QTest.keyClick(menu, Qt.Key.Key_Escape)
+        else:
+            menu.setActiveAction(menu.actions()[1])
+            QTest.keyClick(menu, Qt.Key.Key_Return)
+
+    launches = []
+    monkeypatch.setattr(main_window_module, "choose_export_folder", pick_folder)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    command = tmp_path / "separateur-de-stems-ui"
+    command.touch(mode=0o700)
+    monkeypatch.setattr(
+        QProcess, "startDetached", lambda program, args: launches.append(Path(args[1])) or (True, 123)
+    )
+    viewport = view.viewport()
+    timer = QTimer(window)
+    timer.setSingleShot(True)
+    timer.timeout.connect(choose)
+    timer.start(0)
+    try:
+        QApplication.sendEvent(
+            viewport, QContextMenuEvent(QContextMenuEvent.Reason.Mouse, point, viewport.mapToGlobal(point))
+        )
+    finally:
+        timer.stop()
+
+    assert menu_actions == ["Export", "Send to stem separator"]
+    if scenario != "stale":
+        assert state.active_id == active.id and state.marked_ids == {active.id}
+    if scenario == "send":
+        (path,) = launches
+        data, _ = sf.read(path)
+        np.testing.assert_allclose(data, loaded_track.samples[1000:1200], atol=2 / 2**24)
+    else:
+        assert not launches and not list(destination.rglob("*.wav"))
+
+
+def test_send_stem_writes_permanent_24_bit_wav_and_starts_detached(
+    qapp, make_window, loaded_track, monkeypatch, tmp_path
+):
+    from chopper.core.sample_render import render_candidate
+
+    destination = tmp_path / "sample folder"
+    window = make_window(export_dir=str(destination), export_format="flac")
+    window._on_track_analyzed(loaded_track)
+    state = window.sample_state
+    item_id = state.items[0].id
+    state.set_boundary_offset(item_id, "start", 20)
+    state.set_bpm(item_id, 150, change_speed=True)
+    expected = render_candidate(loaded_track.samples, loaded_track.sample_rate, state.items[0].candidate)
+    command = tmp_path / "separateur-de-stems-ui"
+    command.touch(mode=0o700)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    launches = []
+
+    def start(program, args):
+        assert program == str(command)
+        assert len(args) == 2 and args[0] == "--file"
+        path = Path(args[1])
+        assert path.is_absolute() and path.parent == destination / "stems"
+        info = sf.info(path)
+        assert (info.format, info.subtype, info.samplerate, info.channels) == ("WAV", "PCM_24", 1000, 2)
+        data, _ = sf.read(path)
+        np.testing.assert_allclose(data, expected, atol=2 / 2**24)
+        launches.append(path)
+        return True, 123
+
+    monkeypatch.setattr(QProcess, "startDetached", start)
+    window._on_sample_stem_requested(item_id)
+    (first,) = launches
+    original = first.read_bytes()
+    window._on_sample_stem_requested(item_id)
+    assert len(launches) == 2 and first != launches[1]
+    window.close()
+    assert first.read_bytes() == original and launches[1].is_file()
+
+
+@pytest.mark.parametrize(
+    ("failure", "message", "starts", "kept"),
+    [
+        ("command", "not found in PATH", 0, 1),
+        ("missing", "WAV is missing", 0, 0),
+        ("launch", "Could not start", 1, 1),
+        ("export", "Export failed", 0, 0),
+    ],
+)
+def test_send_stem_reports_each_failure(
+    qapp, make_window, loaded_track, monkeypatch, tmp_path, failure, message, starts, kept
+):
+    destination = tmp_path / "samples"
+    window = make_window(export_dir=str(destination))
+    window._on_track_analyzed(loaded_track)
+    calls = []
+
+    def find_command(name):
+        assert name == "separateur-de-stems-ui"
+        if failure == "missing":
+            (path,) = (destination / "stems").glob("*.wav")
+            path.unlink()
+        return None if failure == "command" else str(tmp_path / name)
+
+    if failure == "export":
+        destination.touch()
+    monkeypatch.setattr("shutil.which", find_command)
+    monkeypatch.setattr(QProcess, "startDetached", lambda *args: calls.append(args) or (False, -1))
+    window._on_sample_stem_requested(window.sample_state.items[0].id)
+    assert len(calls) == starts
+    assert message in window.status_bar.currentMessage()
+    files = list(destination.rglob("*.wav"))
+    assert len(files) == kept
+    for path in files:
+        assert sf.info(path).frames > 0
+
+
+def test_handle_drag_transfers_readable_local_wav(qapp, make_window, loaded_track, tmp_path, monkeypatch):
     from pathlib import Path
 
     from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
@@ -1470,15 +1625,24 @@ def test_first_handle_gesture_sets_up_then_second_gesture_transfers_once(
     state.toggle_playback()
     assert state.playing_id == state.items[0].id
     picked = []
-    destination = tmp_path / "samples"
+    destination = tmp_path / "sample folder"
     monkeypatch.setattr(
         QFileDialog, "getExistingDirectory", lambda *args: picked.append(True) or str(destination)
     )
     transfers = []
 
     def transfer(drag, supported, default):
-        path = Path(drag.mimeData().urls()[0].toLocalFile())
-        assert path.is_file()
+        mime = drag.mimeData()
+        assert mime.hasFormat("text/uri-list")
+        (url,) = mime.urls()
+        assert url.isLocalFile()
+        path = Path(url.toLocalFile())
+        assert path.is_absolute() and path == path.resolve()
+        assert path.parent == destination / "dragged"
+        assert supported == default == Qt.DropAction.CopyAction
+        data, rate = sf.read(path)
+        assert rate == 1000
+        np.testing.assert_allclose(data, loaded_track.samples[1000:1200], atol=2 / 2**24)
         transfers.append(path)
         return Qt.DropAction.CopyAction
 
@@ -1518,6 +1682,7 @@ def test_first_handle_gesture_sets_up_then_second_gesture_transfers_once(
     move(QApplication.startDragDistance() + 4)
     QTest.mouseRelease(table.viewport(), Qt.MouseButton.LeftButton, pos=point)
     assert len(transfers) == 1 and len(list(destination.rglob("*.wav"))) == 1
+    assert transfers[0].is_file()
     assert picked == [True]
     assert state.active_id == state.items[0].id and state.playing_id == state.items[0].id
     assert state.marked_ids == {state.items[1].id}
@@ -1700,6 +1865,34 @@ def test_edges_update_table_during_drag_and_preview_on_release(
     if auto_play:
         start_frame, end_frame = (120, 1000) if boundary == "start" else (0, 1120)
         np.testing.assert_array_equal(played[0], loaded_track.samples[start_frame:end_frame])
+
+
+def test_edge_escape_overrides_global_stop_shortcut(qapp, make_window, loaded_track):
+    window = make_window(auto_play=True)
+    window._on_track_analyzed(loaded_track)
+    window.show()
+    qapp.processEvents()
+    state = window.sample_state
+    loop, shot = state.items
+    state.play_requested.disconnect(window._play_sample)
+    requests = []
+    state.play_requested.connect(lambda item_id, token: requests.append(item_id))
+    state.click(shot.id)
+    lanes = window.sample_lanes
+    lanes.reveal(loop.id)
+    rect = lanes.sample_rect(loop.id)
+    start = QPoint(round(rect.right() - 1), round(rect.center().y()))
+    end = start + QPoint(40, 0)
+    QTest.mousePress(lanes.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(lanes.viewport(), end)
+    assert state.items[0].end_offset_ms > 0
+    override = QKeyEvent(QEvent.Type.ShortcutOverride, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(lanes, override)
+    assert override.isAccepted()
+    QTest.keyClick(lanes, Qt.Key.Key_Escape)
+    QTest.mouseRelease(lanes.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    assert state.items[0] == loop
+    assert state.active_id == shot.id and state.has_playback and requests == [shot.id]
 
 
 def test_adjusted_bounds_feed_preview_export_and_drag(qapp, make_window, tmp_path, loaded_track, monkeypatch):

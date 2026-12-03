@@ -371,3 +371,72 @@ def test_edge_hover_narrow_rectangles_and_navigation(lane_ui, loaded_track, qapp
     QTest.mouseMove(viewport, move)
     QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=move)
     assert state.items[0].start_offset_ms == 0 < state.items[0].end_offset_ms
+
+
+def test_contiguous_rectangles_use_edge_on_pressed_side(lane_ui, loaded_track):
+    _, _, state, lanes = lane_ui
+    loop = loaded_track.candidates[0]
+    state.replace_candidates((loop, replace(loop, start_seconds=1.0, end_seconds=2.0)))
+    first, second = state.items
+    rect = lanes.sample_rect(second.id)
+    assert lanes.sample_rect(first.id).right() == rect.left()
+    press = QPoint(round(rect.left() + 2), round(rect.center().y()))
+    move = press + QPoint(24, 0)
+    QTest.mousePress(lanes.viewport(), Qt.MouseButton.LeftButton, pos=press)
+    QTest.mouseMove(lanes.viewport(), move)
+    QTest.mouseRelease(lanes.viewport(), Qt.MouseButton.LeftButton, pos=move)
+    assert state.items[0] == first
+    assert state.items[1].start_offset_ms > 0
+
+
+def test_zoom_during_edge_press_does_not_change_boundaries(lane_ui):
+    _, waveform, state, lanes = lane_ui
+    item = state.items[0]
+    viewport = lanes.viewport()
+    rect = lanes.sample_rect(item.id)
+    press = QPoint(round(rect.right() - 1), round(rect.center().y()))
+    before = waveform.viewRange()[0]
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=press)
+    QApplication.sendEvent(
+        viewport,
+        QWheelEvent(
+            QPointF(press),
+            QPointF(viewport.mapToGlobal(press)),
+            QPoint(),
+            QPoint(0, 120),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        ),
+    )
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=press)
+    assert waveform.viewRange()[0] != before
+    assert state.items[0] == item
+
+
+def test_lost_mouse_capture_cancels_edge_drag(lane_ui):
+    _, _, state, lanes = lane_ui
+    item = state.items[0]
+    viewport = lanes.viewport()
+    rect = lanes.sample_rect(item.id)
+    press = QPoint(round(rect.right() - 1), round(rect.center().y()))
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=press)
+    QTest.mouseMove(viewport, press + QPoint(40, 0))
+    assert state.items[0].end_offset_ms > 0
+    QApplication.sendEvent(viewport, QEvent(QEvent.Type.UngrabMouse))
+    assert state.items[0] == item
+    point = QPointF(press + QPoint(90, 0))
+    QApplication.sendEvent(
+        viewport,
+        QMouseEvent(
+            QEvent.Type.MouseMove,
+            point,
+            viewport.mapToGlobal(point),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        ),
+    )
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=point.toPoint())
+    assert state.items[0] == item and state.active_id is None

@@ -72,7 +72,7 @@ le seul chemin de validation et d’application pendant le geste.
 - Réutiliser `_ensure_export_directory() -> Path | None` et `export_batch(..., destination=directory / "stems", file_format="wav")`, qui utilise le WAV PCM 24 bits par défaut. Réutiliser la protection de l’exporteur contre les collisions.
 - Conserver `start_file_drag(source: QWidget, path: Path) -> Qt.DropAction` ; vérifier le transfert jusqu’à la lecture du WAV correspondant au sample de la poignée.
 
-- [ ] **Écrire les tests, puis constater le rouge.**
+- [x] **Écrire les tests, puis constater le rouge.**
   - `test_stem_context_menu_targets_clicked_sample` : paramétrer tableau et rectangle ; le menu envoie l’identité sous le clic sans modifier sample actif ni marques. Un menu annulé, une cible remplacée pendant le choix du dossier ou un dossier non choisi n’écrit rien et ne lance rien.
   - `test_send_stem_writes_permanent_24_bit_wav_and_starts_detached` : avec préférence FLAC, dossier avec espaces, bornes et BPM modifiés, vérifier `format == "WAV"`, `subtype == "PCM_24"` et les trames, canaux et fréquence du rendu partagé à la quantification près. Vérifier les arguments exacts `["--file", str(wav.resolve())]` et que le WAV est déjà lisible à l’appel du lanceur. Deux envois produisent deux fichiers ; le premier ne change pas.
   - `test_send_stem_reports_each_failure` : simuler commande introuvable, WAV supprimé après écriture, lanceur refusant de démarrer et échec d’export ; vérifier le message distinct et le nombre d’appels au lanceur (`0`, `0`, `1`, `0`). Le fichier est conservé lorsqu’il existe encore.
@@ -80,5 +80,10 @@ le seul chemin de validation et d’application pendant le geste.
 
   Exécuter `QT_QPA_PLATFORM=offscreen uv run --no-sync pytest -q tests/test_main_window.py tests/test_sample_drag.py -k 'stem or handle_drag'`. Attendu : échecs du menu et de l’envoi ; les contrôles du glisser-déposer existants restent verts.
 
-- [ ] **Implémenter l’action.** Appliquer la garde existante de l’édition, revérifier la cible après le dialogue, puis exporter le candidat courant. Signaler l’échec d’export et s’arrêter si aucun WAV valide n’a été produit. Chercher `separateur-de-stems-ui` via `shutil.which`, vérifier l’existence du WAV et transmettre son chemin absolu en un seul argument après `--file`. Utiliser `QProcess.startDetached` sans shell et vérifier son résultat ; si le WAV a disparu, le signaler distinctement. Ne pas supprimer le fichier en cas d’échec.
-- [ ] **Documenter et vérifier.** Mentionner la commande requise dans le `PATH` et la conservation du WAV dans `stems/`. Relancer les tests ciblés, puis `QT_QPA_PLATFORM=offscreen uv run --no-sync pytest -q` avec XDG isolé. Attendu : aucun échec, dont le contrôle du dépôt natif. Exécuter `git diff --check` et committer avec les hooks : `Ajoute l’envoi d’un sample vers le séparateur de stems`. Rendre compte et s’arrêter.
+- [x] **Implémenter l’action.** Appliquer la garde existante de l’édition, revérifier la cible après le dialogue, puis exporter le candidat courant. Signaler l’échec d’export et s’arrêter si aucun WAV valide n’a été produit. Chercher `separateur-de-stems-ui` via `shutil.which`, vérifier l’existence du WAV et transmettre son chemin absolu en un seul argument après `--file`. Utiliser `QProcess.startDetached` sans shell et vérifier son résultat ; si le WAV a disparu, le signaler distinctement. Ne pas supprimer le fichier en cas d’échec.
+- [x] **Documenter et vérifier.** Mentionner la commande requise dans le `PATH` et la conservation du WAV dans `stems/`. Relancer les tests ciblés, puis `QT_QPA_PLATFORM=offscreen uv run --no-sync pytest -q` avec XDG isolé. Attendu : aucun échec, dont le contrôle du dépôt natif. Exécuter `git diff --check` et committer avec les hooks : `Ajoute l’envoi d’un sample vers le séparateur de stems`. Rendre compte et s’arrêter.
+
+La revue des deux étapes a ajouté quatre tests de régression du glisser :
+priorité d’Échap sur le raccourci global, choix du bord entre deux rectangles
+contigus, zoom sans changement de borne tant que la souris ne bouge pas, et
+annulation si la vue perd la capture de la souris.

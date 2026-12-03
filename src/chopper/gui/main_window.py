@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import re
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
-from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QThread, Slot
+from PySide6.QtCore import QEvent, QObject, QProcess, QSignalBlocker, Qt, QThread, Slot
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -256,6 +257,8 @@ class MainWindow(QMainWindow):
         self.candidates_panel.export_requested.connect(lambda mode: actions[f"export_{mode}"].trigger())
         self.candidates_panel.sample_export_requested.connect(self._on_sample_export_requested)
         self.sample_lanes.sample_export_requested.connect(self._on_sample_export_requested)
+        self.sample_lanes.sample_stem_requested.connect(self._on_sample_stem_requested)
+        self.candidates_panel.sample_stem_requested.connect(self._on_sample_stem_requested)
         self.action_registry.bind_button(open_library_button, "open_library")
         self.action_registry.bind_button(settings_button, "settings")
         self.action_registry.bind_button(self.analyze_album_button, "analyze_album")
@@ -800,6 +803,50 @@ class MainWindow(QMainWindow):
         item = next((item for item in self.sample_state.items if item.id == item_id), None)
         if item is not None:
             self._export_candidates((item.candidate,))
+
+    def _on_sample_stem_requested(self, item_id: int) -> None:
+        if self._sample_edit_blocked() or not any(item.id == item_id for item in self.sample_state.items):
+            return
+        directory = self._ensure_export_directory()
+        if directory is None or self._sample_edit_blocked():
+            return
+        # The folder dialog can run a nested event loop; use only the still-current sample.
+        loaded = self.sample_state.loaded_track
+        item = next((item for item in self.sample_state.items if item.id == item_id), None)
+        if loaded is None or item is None:
+            return
+        report = export_batch(
+            loaded.samples,
+            loaded.sample_rate,
+            loaded.analysis.track,
+            (item.candidate,),
+            directory / "stems",
+            file_format="wav",
+        )
+        if report.error is not None or not report.paths:
+            self.status_bar.showMessage(f"Export failed: {report.error or 'No WAV was created.'}", 10000)
+            return
+
+        path = report.paths[0].absolute()
+        executable = shutil.which("separateur-de-stems-ui")
+        try:
+            if not path.is_file():
+                message = f"Stem separator WAV is missing: {path}"
+            elif executable is None:
+                message = f"separateur-de-stems-ui not found in PATH. WAV kept: {path}"
+            else:
+                started, _pid = QProcess.startDetached(
+                    str(Path(executable).absolute()), ["--file", str(path)]
+                )
+                if started:
+                    message = f"Sent to stem separator: {path}"
+                elif not path.is_file():
+                    message = f"Stem separator WAV is missing: {path}"
+                else:
+                    message = f"Could not start separateur-de-stems-ui. WAV kept: {path}"
+        except OSError as error:
+            message = f"Could not access stem separator WAV: {path}. {error}"
+        self.status_bar.showMessage(message, 10000)
 
     def _export_candidates(
         self, candidates: tuple[Candidate, ...], *, destination: Path | None = None
